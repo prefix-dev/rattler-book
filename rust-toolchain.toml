@@ -1,0 +1,5 @@
+# The rattler crates need a recent Rust (1.95 or later). Pinning the toolchain
+# here makes rustup use the same compiler locally and in CI.
+[toolchain]
+channel = "1.100"
+components = ["clippy", "rustfmt"]

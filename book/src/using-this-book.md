@@ -59,7 +59,7 @@ Again, pixi automatically figures out what to install and how to build it.
 
 ### Without pixi
 
-If you prefer to manage Rust yourself, you need Rust 1.82 or later.  Install it
+If you prefer to manage Rust yourself, you need Rust 1.95 or later.  Install it
 with [rustup] and build with cargo:
 
 ```bash
