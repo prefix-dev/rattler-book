@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use miette::{Context, IntoDiagnostic};
-use rattler_conda_types::{Channel, Platform, RepoDataRecord};
+use rattler_conda_types::{Channel, RepoDataRecord, Subdir};
 use rattler_lock::LockFile;
 // ~/~ end
 // ~/~ begin <<book/src/ch06-lock.md#lock-filename>>[init]
@@ -32,7 +32,7 @@ pub fn is_lock_fresh(lock_path: &Path, manifest_path: &Path) -> bool {
 ///
 /// Returns the exact packages that were solved last time, ready to be
 /// handed to the `Installer`.
-pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Vec<RepoDataRecord>> {
+pub fn read_lock_file(lock_path: &Path, platform: Subdir) -> miette::Result<Vec<RepoDataRecord>> {
     let lock_file = LockFile::from_path(lock_path)
         .into_diagnostic()
         .context("reading lock file")?;
@@ -41,8 +41,14 @@ pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Ve
         .default_environment()
         .ok_or_else(|| miette::miette!("lock file has no default environment"))?;
 
+    // Lock files declare their platforms up front; an unknown one means
+    // nothing was locked for this machine yet.
+    let Some(locked_platform) = lock_file.platform(platform.as_str()) else {
+        return Ok(Vec::new());
+    };
+
     let records = env
-        .conda_repodata_records(platform)
+        .conda_repodata_records(locked_platform)
         .into_diagnostic()
         .context("extracting conda records from lock file")?
         .unwrap_or_default();
@@ -55,10 +61,7 @@ pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Ve
 ///
 /// Returns the records from the lock or an empty vector if the file
 /// is missing or unreadable.
-pub fn read_locked_packages(
-    lock_path: &std::path::Path,
-    platform: Platform,
-) -> Vec<RepoDataRecord> {
+pub fn read_locked_packages(lock_path: &std::path::Path, platform: Subdir) -> Vec<RepoDataRecord> {
     if lock_path.exists() {
         read_lock_file(lock_path, platform).unwrap_or_default()
     } else {
@@ -74,24 +77,37 @@ pub fn read_locked_packages(
 pub fn write_lock_file(
     lock_path: &Path,
     channels: &[Channel],
-    solutions: &[(Platform, Vec<RepoDataRecord>)],
+    solutions: &[(Subdir, Vec<RepoDataRecord>)],
 ) -> miette::Result<()> {
     let lock_channels: Vec<rattler_lock::Channel> = channels
         .iter()
-        .map(|ch| rattler_lock::Channel {
-            url: ch.base_url.to_string(),
-            used_env_vars: vec![],
+        .map(|ch| rattler_lock::Channel::from(ch.base_url.to_string()))
+        .collect();
+
+    // Every platform we write packages for must be declared first.
+    let platforms: Vec<rattler_lock::PlatformData> = solutions
+        .iter()
+        .map(|(platform, _)| rattler_lock::PlatformData {
+            name: platform.into(),
+            subdir: *platform,
+            virtual_packages: Vec::new(),
         })
         .collect();
 // ~/~ end
 // ~/~ begin <<book/src/ch06-lock.md#lock-write>>[1]
-    let mut builder = LockFile::builder();
+    let mut builder = LockFile::builder()
+        .with_platforms(platforms)
+        .into_diagnostic()
+        .context("declaring lock file platforms")?;
     builder.set_channels("default", lock_channels);
 
     for (platform, solution) in solutions {
         for record in solution {
             let conda_pkg: rattler_lock::CondaPackageData = record.clone().into();
-            builder.add_conda_package("default", *platform, conda_pkg);
+            builder
+                .add_conda_package("default", platform.as_str(), conda_pkg)
+                .into_diagnostic()
+                .context("adding a package to the lock file")?;
         }
     }
 
@@ -111,7 +127,7 @@ mod tests {
     use fs_err as fs;
     use rattler_conda_types::{
         package::CondaArchiveIdentifier, Channel, ChannelConfig, PackageName, PackageRecord,
-        Platform, RepoDataRecord,
+        RepoDataRecord,
     };
     use std::str::FromStr;
 
@@ -122,16 +138,20 @@ mod tests {
         let channel = Channel::from_str("conda-forge", &channel_config).unwrap();
         let mut record = PackageRecord::new(
             PackageName::from_str(name).unwrap(),
-            rattler_conda_types::VersionWithSource::from_str(version).unwrap(),
-            format!("h0_0"),
+            rattler_conda_types::VersionWithSource::from_str(
+                version,
+                rattler_conda_types::ParseStrictness::Strict,
+            )
+            .unwrap(),
+            "h0_0".parse().unwrap(),
         );
-        record.subdir = Platform::current().to_string();
+        record.subdir = crate::manifest::current_subdir().to_string();
 
         RepoDataRecord {
             package_record: record,
             url: format!(
                 "https://conda.anaconda.org/conda-forge/{}/{name}-{version}-h0_0.conda",
-                Platform::current()
+                crate::manifest::current_subdir()
             )
             .parse()
             .unwrap(),
@@ -150,7 +170,7 @@ mod tests {
         let channel_config =
             ChannelConfig::default_with_root_dir(std::env::current_dir().expect("cwd"));
         let channels = vec![Channel::from_str("conda-forge", &channel_config).unwrap()];
-        let platform = Platform::current();
+        let platform = crate::manifest::current_subdir();
         let solution = vec![dummy_record("lua", "5.4.7")];
         let solutions = vec![(platform, solution)];
 

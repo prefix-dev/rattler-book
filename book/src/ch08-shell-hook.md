@@ -92,7 +92,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use miette::IntoDiagnostic;
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 use rattler_shell::activation::{ActivationVariables, Activator};
 use rattler_shell::shell::{Bash, ShellEnum};
 
@@ -106,7 +106,7 @@ The struct holds the prefix path and target platform:
 pub struct Environment {
     pub prefix: PathBuf,
     #[allow(dead_code)]
-    pub platform: Platform,
+    pub platform: Subdir,
 }
 ```
 
@@ -126,7 +126,7 @@ impl Environment {
         let prefix = std::path::absolute(prefix).into_diagnostic()?;
         Ok(Self {
             prefix,
-            platform: Platform::current(),
+            platform: crate::manifest::current_subdir(),
         })
     }
 
@@ -135,7 +135,7 @@ impl Environment {
         let prefix = std::path::absolute(prefix).into_diagnostic()?;
         Ok(Self {
             prefix,
-            platform: Platform::current(),
+            platform: crate::manifest::current_subdir(),
         })
     }
 ```
@@ -181,7 +181,7 @@ fn parse_shell(name: Option<&str>) -> miette::Result<ShellEnum> {
     match name {
         Some(n) => ShellEnum::from_str(n)
             .map_err(|_| miette::miette!("Unknown shell `{n}`. Try: bash, zsh, fish")),
-        None => Ok(ShellEnum::from_env().unwrap_or_else(|| Bash.into())),
+        None => Ok(ShellEnum::from_env().unwrap_or_else(|| Bash::default().into())),
     }
 }
 ```
@@ -241,7 +241,7 @@ pub enum ShellEnum {
 }
 ```
 
-Each variant wraps a unit struct that implements the `Shell` trait.  The trait
+Each variant wraps a struct that implements the `Shell` trait.  The trait
 defines methods like `set_env_var`, `export_env_var`, `source_script`, etc.  The
 `Activator` calls these methods generically; it doesn't need to know which
 shell we're generating for.
@@ -249,14 +249,15 @@ shell we're generating for.
 ### Detecting the shell from `$SHELL`
 
 ```rust
-ShellEnum::from_env().unwrap_or_else(|| Bash.into())
+ShellEnum::from_env().unwrap_or_else(|| Bash::default().into())
 ```
 
 `from_env()` reads `$SHELL` (on Unix) or the default shell (on Windows) and
 returns `Option<ShellEnum>`.  If the shell isn't recognized, we fall back to
 Bash, which has the widest compatibility.
 
-`Bash.into()` converts the `Bash` struct into `ShellEnum::Bash(Bash)`.
+`Bash::default().into()` converts a plain `bash` flavour of the `Bash` struct
+(which also covers `sh`, `dash` and friends) into `ShellEnum::Bash`.
 
 ## `Activator::from_path`
 

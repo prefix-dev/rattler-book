@@ -7,7 +7,7 @@ use clap::Parser;
 use miette::{Context, IntoDiagnostic};
 use rattler::package_cache::PackageCache;
 use rattler_cache::{PACKAGE_CACHE_DIR, REPODATA_CACHE_DIR};
-use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, Platform};
+use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, Subdir};
 use rattler_repodata_gateway::{Gateway, RepoData, SourceConfig};
 
 use crate::client::build_authenticated_client;
@@ -51,7 +51,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let client = build_authenticated_client()?;
 // ~/~ end
 // ~/~ begin <<book/src/ch04-search.md#search-gateway>>[init]
-    let platform = Platform::current();
+    let platform = crate::manifest::current_subdir();
 
     let gateway = Gateway::builder()
         .with_cache_dir(cache_dir.join(REPODATA_CACHE_DIR))
@@ -70,12 +70,13 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let repo_data: Vec<RepoData> = with_spinner(
         "Fetching repodata",
         gateway
-            .query(channels, [platform, Platform::NoArch], vec![spec])
+            .query(channels, [platform, Subdir::NoArch], vec![spec])
             .recursive(false),
     )
     .await
     .into_diagnostic()
-    .context("fetching repodata")?;
+    .context("fetching repodata")?
+    .repodata;
 // ~/~ end
 // ~/~ begin <<book/src/ch04-search.md#search-results>>[init]
     // Collect and deduplicate results by (name, version), keeping the latest.

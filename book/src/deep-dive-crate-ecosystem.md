@@ -72,7 +72,7 @@ These crates have no dependencies on other rattler crates.
 
 ### Type system
 
-1. **[`rattler_conda_types`](https://crates.io/crates/rattler_conda_types)** -- The most depended-on crate in the project. Defines the core data model: `Version`, `VersionSpec`, `MatchSpec`, `PackageRecord`, `RepoDataRecord`, `Platform`, `Channel`, and many more. Intentionally kept free of I/O and networking; it is pure data types and parsing logic, which makes it easy to compile for WASM targets. Depends on `rattler_digest`, `rattler_macros`.
+1. **[`rattler_conda_types`](https://crates.io/crates/rattler_conda_types)** -- The most depended-on crate in the project. Defines the core data model: `Version`, `VersionSpec`, `MatchSpec`, `PackageRecord`, `RepoDataRecord`, `Subdir`, `Channel`, and many more. Intentionally kept free of I/O and networking; it is pure data types and parsing logic, which makes it easy to compile for WASM targets. Depends on `rattler_digest`, `rattler_macros`.
 
 ### Networking
 

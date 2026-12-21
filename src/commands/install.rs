@@ -46,7 +46,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
     }
 
-    let platform = rattler_conda_types::Platform::current();
+    let platform = crate::manifest::current_subdir();
     session
         .install_packages(&prefix, status.into_solution(), platform)
         .await

@@ -12,7 +12,7 @@ use rattler_conda_types::compression_level::CompressionLevel;
 use rattler_conda_types::package::{
     FileMode, IndexJson, PackageFile, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
 };
-use rattler_conda_types::{NoArchType, PackageName, VersionWithSource};
+use rattler_conda_types::{NoArchType, PackageName, ParseStrictness, VersionWithSource};
 use rattler_index::{index_fs, IndexFsConfig};
 use rattler_package_streaming::write::write_conda_package;
 use sha2::{Digest, Sha256};
@@ -125,6 +125,8 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         channel: output_dir.clone(),
         target_platform: None, // discover all subdirs automatically
         repodata_patch: None,
+        repodata_revisions: Vec::new(), // only the classic repodata layout
+        package_revision_assignment: Default::default(),
         write_zst: true,
         write_shards: true,
         force: false, // incremental (only index new packages)
@@ -153,11 +155,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 /// installer can perform length-preserving replacement on binary files.
 const PREFIX_PLACEHOLDER: &str = "/opt/anaconda1anaconda2anaconda3";
 
-fn build_timestamp() -> Option<chrono::DateTime<chrono::Utc>> {
+fn build_timestamp() -> Option<jiff::Timestamp> {
     std::env::var("SOURCE_DATE_EPOCH")
         .ok()
         .and_then(|s| s.parse::<i64>().ok())
-        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        .and_then(|s| jiff::Timestamp::from_second(s).ok())
 }
 // ~/~ end
 // ~/~ begin <<book/src/ch10-build.md#build-write-metadata>>[init]
@@ -182,7 +184,7 @@ fn write_package_metadata(install_prefix: &Path, manifest: &Manifest) -> miette:
     let subdir = if build_config.noarch {
         Some("noarch".to_string())
     } else {
-        Some(rattler_conda_types::Platform::current().to_string())
+        Some(crate::manifest::current_subdir().to_string())
     };
 
     let version_str = manifest.project.version.as_deref().unwrap_or("0.0.0");
@@ -192,10 +194,14 @@ fn write_package_metadata(install_prefix: &Path, manifest: &Manifest) -> miette:
         name: PackageName::from_str(&manifest.project.name)
             .into_diagnostic()
             .with_context(|| format!("invalid package name `{}`", manifest.project.name))?,
-        version: VersionWithSource::from_str(version_str)
+        version: VersionWithSource::from_str(version_str, ParseStrictness::Strict)
             .into_diagnostic()
             .with_context(|| format!("invalid version `{}`", version_str))?,
-        build: manifest.build_string(),
+        build: manifest
+            .build_string()
+            .parse()
+            .into_diagnostic()
+            .context("invalid build string")?,
         build_number: build_config.build_number,
         subdir,
         arch: None,
@@ -203,15 +209,17 @@ fn write_package_metadata(install_prefix: &Path, manifest: &Manifest) -> miette:
         noarch,
         depends: manifest.dependency_strings(),
         constrains: vec![],
-        experimental_extra_depends: Default::default(),
+        extra_depends: Default::default(),
         features: None,
+        flags: vec![],
         license: manifest.project.license.clone(),
         license_family: None,
         purls: None,
         python_site_packages_path: None,
         track_features: vec![],
+        repodata_revision: None, // classic `packages.conda` entry
         timestamp: build_timestamp()
-            .map(rattler_conda_types::utils::TimestampMs::from_datetime_millis),
+            .map(rattler_conda_types::utils::TimestampMs::from_timestamp_millis),
     };
 // ~/~ end
 // ~/~ begin <<book/src/ch10-build.md#write-meta-files>>[init]
@@ -268,6 +276,7 @@ fn collect_paths_json(prefix: &Path) -> miette::Result<PathsJson> {
             prefix_placeholder: Some(PrefixPlaceholder {
                 file_mode: FileMode::Text,
                 placeholder: PREFIX_PLACEHOLDER.to_string(),
+                experimental_offsets: None,
             }),
             sha256: Some(sha256),
             size_in_bytes: Some(size),
