@@ -91,5 +91,10 @@ jobs:
         with:
           cache-on-failure: true
 
+      # The windows-2025-vs2026 image no longer exposes MSVC to cc-rs on its
+      # own, so C build scripts (e.g. zstd-sys) fail to find cl.exe.
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+
       - name: Tests
         run: pixi run test
