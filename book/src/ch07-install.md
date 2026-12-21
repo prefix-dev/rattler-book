@@ -153,7 +153,7 @@ impl Session {
         &self,
         prefix: &std::path::Path,
         solution: Vec<RepoDataRecord>,
-        platform: Platform,
+        platform: Subdir,
     ) -> miette::Result<()> {
         let specs = self.project.manifest.match_specs()?;
 
@@ -228,7 +228,7 @@ build-time dependencies into a temporary prefix.
         &self,
         prefix: std::path::PathBuf,
     ) -> miette::Result<Vec<RepoDataRecord>> {
-        let platform = Platform::current();
+        let platform = crate::manifest::current_subdir();
         let (solution, _channels, platform) = self.resolve(platform, vec![]).await?;
         let result = solution.clone();
         self.install_packages(&prefix, solution, platform).await?;
@@ -314,7 +314,7 @@ message.
         }
     }
 
-    let platform = rattler_conda_types::Platform::current();
+    let platform = crate::manifest::current_subdir();
     session
         .install_packages(&prefix, status.into_solution(), platform)
         .await

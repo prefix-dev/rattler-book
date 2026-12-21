@@ -191,11 +191,13 @@ How do we know when to re-solve? We compare file modification times:
 ### The `rattler_lock` format
 
 `moonshot.lock` is a YAML file following the [rattler_lock] crate's format (the
-same format [pixi] uses for `pixi.lock`). Specifically, this is the pixi.lock v6
+same format [pixi] uses for `pixi.lock`). Specifically, this is the pixi.lock v7
 format from prefix.dev, distinct from the [conda-lock](https://github.com/conda/conda-lock) project's format. A simplified example:
 
 ```yaml
-version: 6
+version: 7
+platforms:
+  - name: osx-arm64
 environments:
   default:
     channels:
@@ -209,7 +211,9 @@ environments:
           ...
 ```
 
-Each entry records the exact URL, SHA-256 hash, and full dependency metadata.
+The `platforms` list at the top declares every platform the file has solutions
+for. Each package entry records the exact URL, SHA-256 hash, and full dependency
+metadata.
 The [rattler_lock] crate handles serialization and deserialization.
 
 Moonshot solves for every platform listed in the manifest's `platforms` field. Like pixi, it writes all solutions into a single lock file, which matters for cross-platform reproducibility in CI.
@@ -259,7 +263,7 @@ We start with the file-operation and lock-format imports:
 use std::path::Path;
 
 use miette::{Context, IntoDiagnostic};
-use rattler_conda_types::{Channel, Platform, RepoDataRecord};
+use rattler_conda_types::{Channel, RepoDataRecord, Subdir};
 use rattler_lock::LockFile;
 ```
 
@@ -299,7 +303,7 @@ Reading a lock file extracts the conda records for the current platform:
 ///
 /// Returns the exact packages that were solved last time, ready to be
 /// handed to the `Installer`.
-pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Vec<RepoDataRecord>> {
+pub fn read_lock_file(lock_path: &Path, platform: Subdir) -> miette::Result<Vec<RepoDataRecord>> {
     let lock_file = LockFile::from_path(lock_path)
         .into_diagnostic()
         .context("reading lock file")?;
@@ -308,8 +312,14 @@ pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Ve
         .default_environment()
         .ok_or_else(|| miette::miette!("lock file has no default environment"))?;
 
+    // Lock files declare their platforms up front; an unknown one means
+    // nothing was locked for this machine yet.
+    let Some(locked_platform) = lock_file.platform(platform.as_str()) else {
+        return Ok(Vec::new());
+    };
+
     let records = env
-        .conda_repodata_records(platform)
+        .conda_repodata_records(locked_platform)
         .into_diagnostic()
         .context("extracting conda records from lock file")?
         .unwrap_or_default();
@@ -320,7 +330,8 @@ pub fn read_lock_file(lock_path: &Path, platform: Platform) -> miette::Result<Ve
 
 `LockFile::from_path` parses the YAML.  `default_environment()` returns the
 `"default"` environment (the only one moonshot uses).
-`conda_repodata_records` converts the locked packages back into
+A lock file lists its platforms at the top, and `platform()` looks ours up by
+name. `conda_repodata_records` converts the locked packages back into
 `RepoDataRecord`s that the `Installer` understands.
 
 Before resolving, both `shot lock` and `shot install` read any existing lock
@@ -332,10 +343,7 @@ empty vector is returned so the solver starts fresh.
 ///
 /// Returns the records from the lock or an empty vector if the file
 /// is missing or unreadable.
-pub fn read_locked_packages(
-    lock_path: &std::path::Path,
-    platform: Platform,
-) -> Vec<RepoDataRecord> {
+pub fn read_locked_packages(lock_path: &std::path::Path, platform: Subdir) -> Vec<RepoDataRecord> {
     if lock_path.exists() {
         read_lock_file(lock_path, platform).unwrap_or_default()
     } else {
@@ -354,13 +362,20 @@ Finally, writing the lock file serializes the solved packages to YAML:
 pub fn write_lock_file(
     lock_path: &Path,
     channels: &[Channel],
-    solutions: &[(Platform, Vec<RepoDataRecord>)],
+    solutions: &[(Subdir, Vec<RepoDataRecord>)],
 ) -> miette::Result<()> {
     let lock_channels: Vec<rattler_lock::Channel> = channels
         .iter()
-        .map(|ch| rattler_lock::Channel {
-            url: ch.base_url.to_string(),
-            used_env_vars: vec![],
+        .map(|ch| rattler_lock::Channel::from(ch.base_url.to_string()))
+        .collect();
+
+    // Every platform we write packages for must be declared first.
+    let platforms: Vec<rattler_lock::PlatformData> = solutions
+        .iter()
+        .map(|(platform, _)| rattler_lock::PlatformData {
+            name: platform.into(),
+            subdir: *platform,
+            virtual_packages: Vec::new(),
         })
         .collect();
 ```
@@ -370,13 +385,19 @@ The builder deduplicates packages by content hash, so repeated solves produce
 identical lock files.
 
 ``` {.rust #lock-write}
-    let mut builder = LockFile::builder();
+    let mut builder = LockFile::builder()
+        .with_platforms(platforms)
+        .into_diagnostic()
+        .context("declaring lock file platforms")?;
     builder.set_channels("default", lock_channels);
 
     for (platform, solution) in solutions {
         for record in solution {
             let conda_pkg: rattler_lock::CondaPackageData = record.clone().into();
-            builder.add_conda_package("default", *platform, conda_pkg);
+            builder
+                .add_conda_package("default", platform.as_str(), conda_pkg)
+                .into_diagnostic()
+                .context("adding a package to the lock file")?;
         }
     }
 
@@ -393,7 +414,8 @@ identical lock files.
 The lock file stores solutions for every platform. Each platform's packages live under their own key in the YAML, so a single `moonshot.lock` covers the entire set of target platforms.
 
 `LockFileBuilder` accumulates packages and channels, deduplicating by content
-hash. `finish()` produces a `LockFile` that `to_path` serializes to YAML.
+hash. Platforms are declared up front with `with_platforms`, and each package is
+then added under its platform's name. `finish()` produces a `LockFile` that `to_path` serializes to YAML.
 
 The conversion `record.clone().into()` turns a `RepoDataRecord` into
 `rattler_lock::CondaPackageData`, preserving the download URL, hash, and full
@@ -466,7 +488,7 @@ use rattler::install::{IndicatifReporter, Installer};
 use rattler::package_cache::PackageCache;
 use rattler_cache::{PACKAGE_CACHE_DIR, REPODATA_CACHE_DIR};
 use rattler_conda_types::{
-    Channel, ChannelConfig, GenericVirtualPackage, Platform, PrefixRecord, RepoDataRecord,
+    Channel, ChannelConfig, GenericVirtualPackage, PrefixRecord, RepoDataRecord, Subdir,
 };
 use rattler_repodata_gateway::{Gateway, RepoData, SourceConfig};
 use rattler_solve::{resolvo, SolverImpl, SolverTask};
@@ -491,7 +513,7 @@ pub enum ResolveStatus {
     Resolved {
         solution: Vec<RepoDataRecord>,
         #[allow(dead_code)]
-        platform: Platform,
+        platform: Subdir,
     },
 }
 ```
@@ -603,25 +625,22 @@ write the lock file.
     /// Run the full dependency-resolution pipeline.
     pub async fn resolve(
         &self,
-        platform: Platform,
+        platform: Subdir,
         locked_packages: Vec<RepoDataRecord>,
-    ) -> miette::Result<(Vec<RepoDataRecord>, Vec<Channel>, Platform)> {
+    ) -> miette::Result<(Vec<RepoDataRecord>, Vec<Channel>, Subdir)> {
         let specs = self.project.manifest.match_specs()?;
         let channels = self.channels()?;
 
         let repo_data: Vec<RepoData> = with_spinner(
             "Fetching repodata",
             self.gateway
-                .query(
-                    channels.clone(),
-                    [platform, Platform::NoArch],
-                    specs.clone(),
-                )
+                .query(channels.clone(), [platform, Subdir::NoArch], specs.clone())
                 .recursive(true),
         )
         .await
         .into_diagnostic()
-        .context("fetching repodata")?;
+        .context("fetching repodata")?
+        .repodata;
 
         let total_records: usize = repo_data.iter().map(RepoData::len).sum();
         println!(
@@ -645,6 +664,7 @@ chapter for a fix.
         let virtual_packages: Vec<GenericVirtualPackage> =
             rattler_virtual_packages::VirtualPackage::detect(
                 &rattler_virtual_packages::VirtualPackageOverrides::default(),
+                None, // no on-disk cache for detection results
             )
             .into_diagnostic()
             .context("detecting virtual packages")?
@@ -659,7 +679,7 @@ re-solves faster and more stable. The `..` syntax fills in all remaining fields 
 
 ``` {.rust #session-resolve}
         let solver_task = SolverTask {
-            locked_packages,
+            locked_packages: locked_packages.iter().collect(),
             virtual_packages,
             specs,
             ..SolverTask::from_iter(&repo_data)
@@ -701,13 +721,13 @@ repodata across queries.
         let lock_path = self.project.lock_path();
 
         if !force && self.project.is_lock_fresh() {
-            let platform = Platform::current();
+            let platform = crate::manifest::current_subdir();
             let records = read_lock_file(&lock_path, platform)?;
             return Ok(ResolveStatus::AlreadyFresh(records));
         }
 
         let channels = self.channels()?;
-        let mut all_solutions: Vec<(Platform, Vec<RepoDataRecord>)> = Vec::new();
+        let mut all_solutions: Vec<(Subdir, Vec<RepoDataRecord>)> = Vec::new();
 
         for &platform in &self.project.manifest.project.platforms {
             let existing = read_locked_packages(&lock_path, platform);
@@ -718,7 +738,7 @@ repodata across queries.
         write_lock_file(&lock_path, &channels, &all_solutions)?;
 
         // Return the current platform's solution for immediate use.
-        let current = Platform::current();
+        let current = crate::manifest::current_subdir();
         let solution = all_solutions
             .into_iter()
             .find(|(p, _)| *p == current)
@@ -802,7 +822,7 @@ mod tests {
     use fs_err as fs;
     use rattler_conda_types::{
         package::CondaArchiveIdentifier, Channel, ChannelConfig, PackageName, PackageRecord,
-        Platform, RepoDataRecord,
+        RepoDataRecord,
     };
     use std::str::FromStr;
 
@@ -813,16 +833,20 @@ mod tests {
         let channel = Channel::from_str("conda-forge", &channel_config).unwrap();
         let mut record = PackageRecord::new(
             PackageName::from_str(name).unwrap(),
-            rattler_conda_types::VersionWithSource::from_str(version).unwrap(),
-            format!("h0_0"),
+            rattler_conda_types::VersionWithSource::from_str(
+                version,
+                rattler_conda_types::ParseStrictness::Strict,
+            )
+            .unwrap(),
+            "h0_0".parse().unwrap(),
         );
-        record.subdir = Platform::current().to_string();
+        record.subdir = crate::manifest::current_subdir().to_string();
 
         RepoDataRecord {
             package_record: record,
             url: format!(
                 "https://conda.anaconda.org/conda-forge/{}/{name}-{version}-h0_0.conda",
-                Platform::current()
+                crate::manifest::current_subdir()
             )
             .parse()
             .unwrap(),
@@ -845,7 +869,7 @@ that the name survives the roundtrip:
         let channel_config =
             ChannelConfig::default_with_root_dir(std::env::current_dir().expect("cwd"));
         let channels = vec![Channel::from_str("conda-forge", &channel_config).unwrap()];
-        let platform = Platform::current();
+        let platform = crate::manifest::current_subdir();
         let solution = vec![dummy_record("lua", "5.4.7")];
         let solutions = vec![(platform, solution)];
 
@@ -1010,7 +1034,7 @@ satisfied together.
 
 !!! exercise-hard "Per-Platform Virtual Packages"
 
-    Moonshot detects virtual packages from the host, which gives wrong results when solving for a different platform (e.g., detecting `__osx` while solving for `linux-64`). Fix this by providing sensible default virtual packages per platform. For Linux, emit `__linux` and `__glibc >=2.17`; for macOS, emit `__osx >=14.0`; for Windows, emit `__win`. Only call `VirtualPackage::detect()` for `Platform::current()`.
+    Moonshot detects virtual packages from the host, which gives wrong results when solving for a different platform (e.g., detecting `__osx` while solving for `linux-64`). Fix this by providing sensible default virtual packages per platform. For Linux, emit `__linux` and `__glibc >=2.17`; for macOS, emit `__osx >=14.0`; for Windows, emit `__win`. Only call `VirtualPackage::detect()` for the platform `shot` is running on (`current_subdir()`).
 
     /// margin-note
     You can construct `GenericVirtualPackage` values by hand with `PackageName::from_str("__linux")`, `Version::from_str("0")`, and an empty build string. Match on `platform.is_linux()`, `platform.is_osx()`, and `platform.is_windows()` to select the right set. Combine this with the manifest overrides from the previous exercise for full control.
