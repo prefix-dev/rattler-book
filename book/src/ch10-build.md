@@ -378,7 +378,7 @@ fn find_lua(prefix: &Path) -> miette::Result<PathBuf> {
         "No Lua interpreter found in `{}`. \
          Add `lua` to [dependencies] in moonshot.toml.",
         searched.join("`, `")
-    )
+    );
 }
 ```
 

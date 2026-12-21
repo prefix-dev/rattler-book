@@ -16,8 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: prefix-dev/setup-pixi@v0.8.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
+          pixi-version: v0.84.2
           environments: default book
           frozen: true
           cache: true
@@ -56,8 +57,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: prefix-dev/setup-pixi@v0.8.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
+          pixi-version: v0.84.2
           frozen: true
           cache: true
 
@@ -79,14 +81,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: prefix-dev/setup-pixi@v0.8.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
+          pixi-version: v0.84.2
           frozen: true
           cache: true
 
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+
+      # The windows-2025-vs2026 image no longer exposes MSVC to cc-rs on its
+      # own, so C build scripts (e.g. zstd-sys) fail to find cl.exe.
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
 
       - name: Tests
         run: pixi run test
