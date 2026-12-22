@@ -80,7 +80,7 @@ To build the moonshot CLI:
 pixi run build
 ```
 
-Or without pixi (requires Rust 1.82+):
+Or without pixi (requires Rust 1.95+):
 
 ```bash
 cargo build

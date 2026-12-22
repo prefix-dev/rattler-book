@@ -8,7 +8,7 @@ use rattler::install::{IndicatifReporter, Installer};
 use rattler::package_cache::PackageCache;
 use rattler_cache::{PACKAGE_CACHE_DIR, REPODATA_CACHE_DIR};
 use rattler_conda_types::{
-    Channel, ChannelConfig, GenericVirtualPackage, Platform, PrefixRecord, RepoDataRecord,
+    Channel, ChannelConfig, GenericVirtualPackage, PrefixRecord, RepoDataRecord, Subdir,
 };
 use rattler_repodata_gateway::{Gateway, RepoData, SourceConfig};
 use rattler_solve::{resolvo, SolverImpl, SolverTask};
@@ -27,7 +27,7 @@ pub enum ResolveStatus {
     Resolved {
         solution: Vec<RepoDataRecord>,
         #[allow(dead_code)]
-        platform: Platform,
+        platform: Subdir,
     },
 }
 // ~/~ end
@@ -114,25 +114,22 @@ impl Session {
     /// Run the full dependency-resolution pipeline.
     pub async fn resolve(
         &self,
-        platform: Platform,
+        platform: Subdir,
         locked_packages: Vec<RepoDataRecord>,
-    ) -> miette::Result<(Vec<RepoDataRecord>, Vec<Channel>, Platform)> {
+    ) -> miette::Result<(Vec<RepoDataRecord>, Vec<Channel>, Subdir)> {
         let specs = self.project.manifest.match_specs()?;
         let channels = self.channels()?;
 
         let repo_data: Vec<RepoData> = with_spinner(
             "Fetching repodata",
             self.gateway
-                .query(
-                    channels.clone(),
-                    [platform, Platform::NoArch],
-                    specs.clone(),
-                )
+                .query(channels.clone(), [platform, Subdir::NoArch], specs.clone())
                 .recursive(true),
         )
         .await
         .into_diagnostic()
-        .context("fetching repodata")?;
+        .context("fetching repodata")?
+        .repodata;
 
         let total_records: usize = repo_data.iter().map(RepoData::len).sum();
         println!(
@@ -144,6 +141,7 @@ impl Session {
         let virtual_packages: Vec<GenericVirtualPackage> =
             rattler_virtual_packages::VirtualPackage::detect(
                 &rattler_virtual_packages::VirtualPackageOverrides::default(),
+                None, // no on-disk cache for detection results
             )
             .into_diagnostic()
             .context("detecting virtual packages")?
@@ -153,7 +151,7 @@ impl Session {
 // ~/~ end
 // ~/~ begin <<book/src/ch06-lock.md#session-resolve>>[2]
         let solver_task = SolverTask {
-            locked_packages,
+            locked_packages: locked_packages.iter().collect(),
             virtual_packages,
             specs,
             ..SolverTask::from_iter(&repo_data)
@@ -180,13 +178,13 @@ impl Session {
         let lock_path = self.project.lock_path();
 
         if !force && self.project.is_lock_fresh() {
-            let platform = Platform::current();
+            let platform = crate::manifest::current_subdir();
             let records = read_lock_file(&lock_path, platform)?;
             return Ok(ResolveStatus::AlreadyFresh(records));
         }
 
         let channels = self.channels()?;
-        let mut all_solutions: Vec<(Platform, Vec<RepoDataRecord>)> = Vec::new();
+        let mut all_solutions: Vec<(Subdir, Vec<RepoDataRecord>)> = Vec::new();
 
         for &platform in &self.project.manifest.project.platforms {
             let existing = read_locked_packages(&lock_path, platform);
@@ -197,7 +195,7 @@ impl Session {
         write_lock_file(&lock_path, &channels, &all_solutions)?;
 
         // Return the current platform's solution for immediate use.
-        let current = Platform::current();
+        let current = crate::manifest::current_subdir();
         let solution = all_solutions
             .into_iter()
             .find(|(p, _)| *p == current)
@@ -220,7 +218,7 @@ impl Session {
         &self,
         prefix: &std::path::Path,
         solution: Vec<RepoDataRecord>,
-        platform: Platform,
+        platform: Subdir,
     ) -> miette::Result<()> {
         let specs = self.project.manifest.match_specs()?;
 
@@ -264,7 +262,7 @@ impl Session {
         &self,
         prefix: std::path::PathBuf,
     ) -> miette::Result<Vec<RepoDataRecord>> {
-        let platform = Platform::current();
+        let platform = crate::manifest::current_subdir();
         let (solution, _channels, platform) = self.resolve(platform, vec![]).await?;
         let result = solution.clone();
         self.install_packages(&prefix, solution, platform).await?;

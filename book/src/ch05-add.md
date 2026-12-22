@@ -249,10 +249,10 @@ luarocks = "*"
 
 !!! exercise-hard "Platform-Specific Dependencies"
 
-    Implement `shot add --platform linux-64 lua` which adds the dependency to a platform-specific table `[platform-dependencies.linux-64]` instead of the global `[dependencies]`. This requires extending the `Manifest` struct with a `platform_dependencies: HashMap<String, HashMap<String, String>>` field, parsing the target platform with `Platform::from_str`, and optionally validating via the gateway for that specific platform.
+    Implement `shot add --platform linux-64 lua` which adds the dependency to a platform-specific table `[platform-dependencies.linux-64]` instead of the global `[dependencies]`. This requires extending the `Manifest` struct with a `platform_dependencies: HashMap<String, HashMap<String, String>>` field, parsing the target platform with `Subdir::from_str`, and optionally validating via the gateway for that specific platform.
 
     /// margin-note
-    Use `Platform::from_str` to validate platform strings. Add a `platform_dependencies` HashMap to `Manifest` (with the Serde rename from the recurring patterns note). Route the `--platform` flag in `src/commands/add.rs` to write to the platform-specific table instead of `[dependencies]`.
+    Use `Subdir::from_str` to validate platform strings. Add a `platform_dependencies` HashMap to `Manifest` (with the Serde rename from the recurring patterns note). Route the `--platform` flag in `src/commands/add.rs` to write to the platform-specific table instead of `[dependencies]`.
     ///
 
     Acceptance criteria

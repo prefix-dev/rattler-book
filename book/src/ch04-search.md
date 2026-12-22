@@ -237,7 +237,7 @@ use clap::Parser;
 use miette::{Context, IntoDiagnostic};
 use rattler::package_cache::PackageCache;
 use rattler_cache::{PACKAGE_CACHE_DIR, REPODATA_CACHE_DIR};
-use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, Platform};
+use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, Subdir};
 use rattler_repodata_gateway::{Gateway, RepoData, SourceConfig};
 
 use crate::client::build_authenticated_client;
@@ -308,7 +308,7 @@ configuration. Setting `sharded_enabled: true` tells it to prefer the fast
 sharded format when a channel supports it.
 
 ``` {.rust #search-gateway}
-    let platform = Platform::current();
+    let platform = crate::manifest::current_subdir();
 
     let gateway = Gateway::builder()
         .with_cache_dir(cache_dir.join(REPODATA_CACHE_DIR))
@@ -330,15 +330,18 @@ sharded format when a channel supports it.
     let repo_data: Vec<RepoData> = with_spinner(
         "Fetching repodata",
         gateway
-            .query(channels, [platform, Platform::NoArch], vec![spec])
+            .query(channels, [platform, Subdir::NoArch], vec![spec])
             .recursive(false),
     )
     .await
     .into_diagnostic()
-    .context("fetching repodata")?;
+    .context("fetching repodata")?
+    .repodata;
 ```
 
-The query returns a `Vec<RepoData>`, one per channel/platform combination. We
+The query returns a `RepoDataQueryOutput`. Its `repodata` field holds one
+`RepoData` per channel/platform combination (it also carries channel notices and
+warnings, which we ignore here). We
 flatten the records, deduplicate by (name, version), and bail early when the
 query matched nothing.
 

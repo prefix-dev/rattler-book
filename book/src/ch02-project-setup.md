@@ -38,12 +38,11 @@ path = "src/main.rs"
 [features]
 default = ["rustls-tls"]
 rustls-tls = [
-    "reqwest/rustls-tls",
-    "reqwest/rustls-tls-native-roots",
-    "rattler/rustls-tls",
-    "rattler_cache/rustls-tls",
-    "rattler_networking/rustls-tls",
-    "rattler_repodata_gateway/rustls-tls",
+    "reqwest/rustls",
+    "rattler/rustls",
+    "rattler_cache/rustls",
+    "rattler_networking/rustls",
+    "rattler_repodata_gateway/rustls",
 ]
 ```
 
@@ -52,18 +51,18 @@ Cargo features are compile-time flags that enable optional functionality in a cr
 ``` {.toml #cargo-deps}
 [dependencies]
 # Core rattler crates
-rattler = { version = "0.40.0", default-features = false, features = ["indicatif"] }
-rattler_cache = { version = "0.6.15", default-features = false }
-rattler_conda_types = { version = "0.44.0", default-features = false }
-rattler_digest = { version = "1.2.2", default-features = false }
-rattler_networking = { version = "0.26.3", default-features = false, features = ["system-integration"] }
-rattler_package_streaming = { version = "0.24.3", default-features = false }
-rattler_repodata_gateway = { version = "0.27.0", default-features = false, features = ["gateway"] }
-rattler_shell = { version = "0.26.3", default-features = false }
-rattler_solve = { version = "5.0.0", default-features = false, features = ["resolvo"] }
-rattler_index = { version = "0.27.17", default-features = false }
-rattler_lock = { version = "0.27.1", default-features = false }
-rattler_virtual_packages = { version = "2.3.12", default-features = false }
+rattler = { version = "0.56.0", default-features = false, features = ["indicatif"] }
+rattler_cache = { version = "0.13.0", default-features = false }
+rattler_conda_types = { version = "0.61.0", default-features = false }
+rattler_digest = { version = "2.1.1", default-features = false }
+rattler_networking = { version = "0.34.16", default-features = false, features = ["system-integration"] }
+rattler_package_streaming = { version = "0.30.2", default-features = false }
+rattler_repodata_gateway = { version = "0.40.0", default-features = false, features = ["gateway"] }
+rattler_shell = { version = "0.29.17", default-features = false }
+rattler_solve = { version = "17.0.0", default-features = false, features = ["resolvo"] }
+rattler_index = { version = "0.36.0", default-features = false }
+rattler_lock = { version = "0.36.0", default-features = false }
+rattler_virtual_packages = { version = "9.0.0", default-features = false }
 ```
 
 The remaining dependencies are general-purpose infrastructure: `clap` for CLI
@@ -90,8 +89,9 @@ serde_with = { version = "3", default-features = false, features = ["macros"] }
 toml = "0.9"
 
 # HTTP client (versions must match what rattler expects)
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
-reqwest-middleware = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["stream"] }
+# rattler uses astral's fork of reqwest-middleware; we import it under the usual name
+reqwest-middleware = { package = "astral-reqwest-middleware", version = "0.5" }
 
 # Progress bars
 indicatif = "0.18"
@@ -100,10 +100,10 @@ indicatif = "0.18"
 console = "0.16"
 
 # Timestamps for package metadata
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+jiff = "1"
 
 # SHA-256 for paths.json integrity data
-sha2 = "0.10"
+sha2 = "0.11"
 
 # JSON serialization used directly in build command
 serde_json = "1"
@@ -128,7 +128,7 @@ parts you need.  A tool that searches through conda channels, does not need a so
 
 A package manager can surface errors from a lot of sources (network, filesystem, solver conflicts, malformed metadata), so we pull in [miette] with `features = ["fancy"]`. It renders structured diagnostics with source spans, which makes dependency conflicts and parse errors much easier to read than a plain error string. I can highly recommend it for most CLI applications.
 
-Notice that we declare [reqwest] with `features = ["stream"]` for streaming downloads. TLS is handled at the crate level through the `[features]` section, where our `rustls-tls` feature propagates `reqwest/rustls-tls` and `reqwest/rustls-tls-native-roots` (along with matching features for the [rattler] crates). This gives us a pure-Rust TLS implementation via [rustls], without linking against the system's OpenSSL.
+Notice that we declare [reqwest] with `features = ["stream"]` for streaming downloads. TLS is handled at the crate level through the `[features]` section, where our `rustls-tls` feature turns on the `rustls` feature of [reqwest] and of the [rattler] crates. This gives us a pure-Rust TLS implementation via [rustls], without linking against the system's OpenSSL, and reqwest verifies certificates against the operating system's trust store.
 
 ## The entry point: `src/main.rs`
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use miette::IntoDiagnostic;
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 use rattler_shell::activation::{ActivationVariables, Activator};
 use rattler_shell::shell::{Bash, ShellEnum};
 
@@ -16,7 +16,7 @@ use crate::project::Project;
 pub struct Environment {
     pub prefix: PathBuf,
     #[allow(dead_code)]
-    pub platform: Platform,
+    pub platform: Subdir,
 }
 // ~/~ end
 // ~/~ begin <<book/src/ch08-shell-hook.md#environment-impl>>[init]
@@ -31,7 +31,7 @@ impl Environment {
         let prefix = std::path::absolute(prefix).into_diagnostic()?;
         Ok(Self {
             prefix,
-            platform: Platform::current(),
+            platform: crate::manifest::current_subdir(),
         })
     }
 
@@ -40,7 +40,7 @@ impl Environment {
         let prefix = std::path::absolute(prefix).into_diagnostic()?;
         Ok(Self {
             prefix,
-            platform: Platform::current(),
+            platform: crate::manifest::current_subdir(),
         })
     }
 // ~/~ end
@@ -73,7 +73,7 @@ fn parse_shell(name: Option<&str>) -> miette::Result<ShellEnum> {
     match name {
         Some(n) => ShellEnum::from_str(n)
             .map_err(|_| miette::miette!("Unknown shell `{n}`. Try: bash, zsh, fish")),
-        None => Ok(ShellEnum::from_env().unwrap_or_else(|| Bash.into())),
+        None => Ok(ShellEnum::from_env().unwrap_or_else(|| Bash::default().into())),
     }
 }
 // ~/~ end
@@ -88,7 +88,7 @@ impl Environment {
         let platform = self.platform;
 
         tokio::task::spawn_blocking(move || {
-            let shell: ShellEnum = ShellEnum::from_env().unwrap_or_else(|| Bash.into());
+            let shell: ShellEnum = ShellEnum::from_env().unwrap_or_else(|| Bash::default().into());
             let activator = Activator::from_path(&prefix, shell, platform).into_diagnostic()?;
             let vars = ActivationVariables::from_env().into_diagnostic()?;
             activator.run_activation(vars, None).into_diagnostic()

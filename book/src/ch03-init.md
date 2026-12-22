@@ -90,7 +90,7 @@ use std::str::FromStr;
 
 use fs_err as fs;
 use miette::{Context, IntoDiagnostic};
-use rattler_conda_types::{MatchSpec, NamelessMatchSpec, PackageName, Platform};
+use rattler_conda_types::{MatchSpec, NamelessMatchSpec, PackageName, Subdir};
 use serde::{Deserialize, Serialize};
 use serde_with::{serde_as, DisplayFromStr};
 ```
@@ -179,7 +179,7 @@ pub struct ProjectMetadata {
     pub channels: Vec<String>,
 
     #[serde(default = "default_platforms")]
-    pub platforms: Vec<Platform>,
+    pub platforms: Vec<Subdir>,
 
     /// Package version (required when [build] is present).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,10 +198,21 @@ fn default_channels() -> Vec<String> {
     vec!["conda-forge".to_string()]
 }
 
-pub(crate) fn default_platforms() -> Vec<Platform> {
-    vec![Platform::current()]
+pub(crate) fn default_platforms() -> Vec<Subdir> {
+    vec![current_subdir()]
+}
+
+/// The conda subdir this binary was built for, such as `linux-64`.
+pub(crate) fn current_subdir() -> Subdir {
+    Subdir::current().expect("shot only supports platforms that have a conda subdir")
 }
 ```
+
+[rattler] calls a target platform a `Subdir`, after the `linux-64`, `osx-arm64`
+or `noarch` directory it occupies in a channel. `Subdir::current()` returns an
+`Option`, because some build targets (WebAssembly, for example) have no conda
+subdir. `shot` only runs on desktop platforms, so `current_subdir()` unwraps it
+once here and the rest of the code calls the helper.
 
 `Manifest` maps directly to the
 top-level TOML, and `ProjectMetadata` maps to the `[project]` section. The

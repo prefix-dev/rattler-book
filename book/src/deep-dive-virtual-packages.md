@@ -55,6 +55,7 @@ or no `__cuda` virtual package is present.
 let virtual_packages: Vec<GenericVirtualPackage> =
     rattler_virtual_packages::VirtualPackage::detect(
         &rattler_virtual_packages::VirtualPackageOverrides::default(),
+        None,
     )?
     .into_iter()
     .map(GenericVirtualPackage::from)
